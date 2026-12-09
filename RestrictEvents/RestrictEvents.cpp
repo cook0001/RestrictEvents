@@ -13,6 +13,7 @@
 #include <Headers/plugin_start.hpp>
 #include <Headers/kern_policy.hpp>
 
+#include "AngleMetal.hpp"
 #include "JavaScriptCore.hpp"
 #include "SoftwareUpdate.hpp"
 #include "vnode_types.hpp"
@@ -52,6 +53,8 @@ static bool enableAssetPatching;
 static bool enableSbvmmPatching;
 static bool enableF16cPatching;
 static bool enableJscPatching;
+static bool enableAnglePatching;
+static bool enableMtl2Patching;
 
 static bool verboseProcessLogging;
 static mach_vm_address_t orgCsValidateFunc;
@@ -107,14 +110,33 @@ struct RestrictEventsPolicy {
 		return 0;
 	}
 
+	static bool hasRevpatchToken(const char *value, const char *token) {
+		size_t tokenLen = strlen(token);
+		const char *p = value;
+		while ((p = strstr(p, token, tokenLen)) != nullptr) {
+			bool startOk = (p == value || p[-1] == ',' || p[-1] == ' ');
+			char after = p[tokenLen];
+			bool endOk = (after == '\0' || after == ',' || after == ' ');
+			if (startOk && endOk)
+				return true;
+			p += tokenLen;
+		}
+		return false;
+	}
+
 	/**
 	 *  Common userspace replacement code
 	 */
-	static void performReplacements(vnode_t vp, const void *data, vm_size_t size) {
+	static void performReplacements(vnode_t vp, memory_object_offset_t page_offset, const void *data, vm_size_t size) {
 		char path[PATH_MAX];
 		int pathlen = PATH_MAX;
 		if (vn_getpath(vp, path, &pathlen) == 0) {
 			//DBGLOG("rev", "csValidatePage %s", path);
+
+			if (enableMtl2Patching && getKernelVersion() >= KernelVersion::Monterey && UNLIKELY(isAngleMtl2PageOffset(page_offset))) {
+				if (UNLIKELY(patchAngleMtl2Page(path, page_offset, const_cast<void *>(data), size)))
+					return;
+			}
 
 			//
 			// Mountain Lion only has the MacBookAir whitelist in System Information.
@@ -190,7 +212,7 @@ struct RestrictEventsPolicy {
 	 */
 	static void csValidatePageBigSur(vnode_t vp, memory_object_t pager, memory_object_offset_t page_offset, const void *data, int *validated_p, int *tainted_p, int *nx_p) {
 		FunctionCast(csValidatePageBigSur, orgCsValidateFunc)(vp, pager, page_offset, data, validated_p, tainted_p, nx_p);
-		performReplacements(vp, data, PAGE_SIZE);
+		performReplacements(vp, page_offset, data, PAGE_SIZE);
 	}
 
 	/**
@@ -198,7 +220,7 @@ struct RestrictEventsPolicy {
 	 */
 	static void csValidateRangeSierra(vnode_t vp, memory_object_t pager, memory_object_offset_t offset, const void *data, vm_size_t size, unsigned *result) {
 		FunctionCast(csValidateRangeSierra, orgCsValidateFunc)(vp, pager, offset, data, size, result);
-		performReplacements(vp, data, size);
+		performReplacements(vp, offset, data, size);
 	}
 
 	/**
@@ -207,7 +229,7 @@ struct RestrictEventsPolicy {
 	static bool csValidatePageMountainLion(void *blobs, memory_object_kernel_t pager, memory_object_offset_t page_offset, const void *data, int *tainted) {
 		bool result = FunctionCast(csValidatePageMountainLion, orgCsValidateFunc)(blobs, pager, page_offset, data, tainted);
 		if (pager != nullptr && pager->mo_pager_ops == vnodePagerOpsKernel)
-			performReplacements(reinterpret_cast<vnode_pager_t>(pager)->vnode_handle, data, PAGE_SIZE);
+			performReplacements(reinterpret_cast<vnode_pager_t>(pager)->vnode_handle, page_offset, data, PAGE_SIZE);
 		return result;
 	}
 
@@ -399,6 +421,12 @@ struct RestrictEventsPolicy {
 		if (strstr(value, "jsc", strlen("jsc"))) {
 			enableJscPatching = true;
 		}
+		if (hasRevpatchToken(value, "angle")) {
+			enableAnglePatching = true;
+		}
+		if (hasRevpatchToken(value, "mtl2")) {
+			enableMtl2Patching = true;
+		}
 		if (strstr(value, "auto", strlen("auto"))) {
 			// Do not enable Memory and PCI UI patching on real Macs
 			// Reference: https://github.com/acidanthera/bugtracker/issues/2046
@@ -588,6 +616,9 @@ PluginConfiguration ADDPR(config) {
 						
 						if (!patcher.routeMultipleLong(KernelPatcher::KernelID, &csRoute, 1))
 							SYSLOG("rev", "failed to route cs validation pages");
+
+						if (enableAnglePatching && getKernelVersion() >= KernelVersion::Monterey)
+							rerouteAngleModel(patcher);
 					}
 					// Perform regardless of Normal vs Installer
 					if ((getKernelVersion() >= KernelVersion::Monterey ||
