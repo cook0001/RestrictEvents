@@ -1,3 +1,11 @@
+//
+//  angle_mac1_payload.c
+//  RestrictEvents
+//
+//  Copyright © 2026 cook0001. All rights reserved.
+//  SPDX-License-Identifier: BSD-3-Clause
+//
+
 #include <stdint.h>
 #include <stddef.h>
 #include <mach-o/loader.h>

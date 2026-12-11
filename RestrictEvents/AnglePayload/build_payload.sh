@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2026 cook0001. All rights reserved.
+# SPDX-License-Identifier: BSD-3-Clause
+#
 # Rebuilds the position-independent x86_64 userspace payload embedded as
 # kAngleMac1Payload[1808] in ../AngleMetal.hpp.
 set -eu

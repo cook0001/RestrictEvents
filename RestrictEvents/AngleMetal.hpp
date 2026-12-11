@@ -2,6 +2,12 @@
 //  AngleMetal.hpp
 //  RestrictEvents
 //
+//  Copyright © 2026 cook0001. All rights reserved.
+//  SPDX-License-Identifier: BSD-3-Clause
+//
+//  Addresses ANGLE Metal SMBIOS and MTLGPUFamilyMac1 blacklists documented by
+//  Jazzzny in dortania/OpenCore-Legacy-Patcher#1192.
+//
 
 #ifndef AngleMetal_h
 #define AngleMetal_h

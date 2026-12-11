@@ -1,3 +1,11 @@
+/*
+ *  angle_mac1_trampoline.S
+ *  RestrictEvents
+ *
+ *  Copyright © 2026 cook0001. All rights reserved.
+ *  SPDX-License-Identifier: BSD-3-Clause
+ */
+
 .text
 .globl _angle_trampoline
 .private_extern _angle_trampoline

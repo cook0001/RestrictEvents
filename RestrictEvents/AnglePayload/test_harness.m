@@ -1,3 +1,11 @@
+//
+//  test_harness.m
+//  RestrictEvents
+//
+//  Copyright © 2026 cook0001. All rights reserved.
+//  SPDX-License-Identifier: BSD-3-Clause
+//
+
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
