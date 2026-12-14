@@ -24,7 +24,7 @@ static BOOL fake_mac1_supportsFamily(id self, SEL _cmd, MTLGPUFamily family) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <intel|kepler> <progname>\n", argv[0]);
+        fprintf(stderr, "usage: %s <intel|kepler> <progname> [caller_dylib]\n", argv[0]);
         return 2;
     }
     int is_kepler = (strcmp(argv[1], "kepler") == 0);
@@ -42,8 +42,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Load flat_unified.bin into an rwx page along with simulated stubs and a simulated initWithAcceleratorPort:
-    FILE *f = fopen("flat_unified.bin", "rb");
+    const char *blob_path = is_kepler ? "flat_kepler.bin" : "flat_intel.bin";
+    FILE *f = fopen(blob_path, "rb");
+    if (!f) { perror(blob_path); return 1; }
     fseek(f, 0, SEEK_END);
     size_t blob_sz = (size_t)ftell(f);
     fseek(f, 0, SEEK_SET);
@@ -155,7 +156,17 @@ int main(int argc, char **argv) {
     BOOL mac2 = [dev supportsFamily:MTLGPUFamilyMac2];
     BOOL mac1 = [dev supportsFamily:MTLGPUFamilyMac1];
     BOOL apple1 = [dev supportsFamily:MTLGPUFamilyApple1];
-    printf("mode=%s prog=%s mac2=%d mac1=%d apple1=%d env=%s\n",
-           argv[1], argv[2], mac2, mac1, apple1, env ? env : "(null)");
+    if (argc >= 4) {
+        void *ch = dlopen(argv[3], RTLD_NOW | RTLD_LOCAL);
+        if (!ch) { fprintf(stderr, "dlopen(%s) failed: %s\n", argv[3], dlerror()); return 1; }
+        typedef BOOL (*probe_fn)(id<MTLDevice>, MTLGPUFamily);
+        probe_fn probe = (probe_fn)dlsym(ch, "probe_supports_family");
+        if (!probe) { fprintf(stderr, "missing probe_supports_family in %s\n", argv[3]); return 1; }
+        mac2 = probe(dev, MTLGPUFamilyMac2);
+        mac1 = probe(dev, MTLGPUFamilyMac1);
+        apple1 = probe(dev, MTLGPUFamilyApple1);
+    }
+    printf("mode=%s prog=%s caller=%s mac2=%d mac1=%d apple1=%d env=%s\n",
+           argv[1], argv[2], argc >= 4 ? argv[3] : "(self)", mac2, mac1, apple1, env ? env : "(null)");
     return 0;
 }

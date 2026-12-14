@@ -6,9 +6,15 @@
 //  SPDX-License-Identifier: BSD-3-Clause
 //
 
+#ifndef ANGLE_KEPLER
+#define ANGLE_KEPLER 0
+#endif
+
 #include <stdint.h>
 #include <stddef.h>
+#if ANGLE_KEPLER
 #include <mach-o/loader.h>
+#endif
 
 #define RTLD_DEFAULT_VAL ((void *)(intptr_t)-2)
 #define MTL_GPU_FAMILY_MAC2 2002L
@@ -20,10 +26,22 @@ struct AngleDriverDesc {
     int32_t dyld_name_rel;
 };
 
+#if !ANGLE_KEPLER
+typedef struct {
+    const char *dli_fname;
+    void *dli_fbase;
+    const char *dli_sname;
+    void *dli_saddr;
+} Dl_info_c;
+typedef int (*dladdr_fn)(const void *, Dl_info_c *);
+#endif
+
 typedef void *(*dlsym_fn)(void *, const char *);
+#if ANGLE_KEPLER
 typedef uint32_t (*dyld_count_fn)(void);
 typedef const void *(*dyld_header_fn)(uint32_t);
 typedef const char *(*dyld_name_fn)(uint32_t);
+#endif
 typedef const char *(*getprogname_fn)(void);
 typedef int (*setenv_fn)(const char *, const char *, int);
 typedef void *(*objc_getClass_fn)(const char *);
@@ -38,11 +56,20 @@ extern const uint8_t angle_trampoline[] __attribute__((visibility("hidden")));
 extern const struct AngleDriverDesc angle_desc __attribute__((visibility("hidden")));
 
 #define SYM_MSG_SEND "objc_msgSend"
+#if !ANGLE_KEPLER
+#define SYM_DLADDR   "dladdr"
+#define SYM_INIT_OFF (sizeof(SYM_MSG_SEND) + sizeof(SYM_DLADDR))
+#else
+#define SYM_INIT_OFF (sizeof(SYM_MSG_SEND))
+#endif
 #define SYM_SEL_REG  "sel_registerName"
 
 static const char kOrigSel[] __attribute__((aligned(1))) = "_re_sf:";
 static const char kSyms[] __attribute__((aligned(1))) =
     SYM_MSG_SEND "\0"
+#if !ANGLE_KEPLER
+    SYM_DLADDR "\0"
+#endif
     SYM_SEL_REG "\0"
     "getprogname\0"
     "setenv\0"
@@ -72,6 +99,7 @@ static int s_eq(const char *a, const char *b) {
     return *a == *b;
 }
 
+#if ANGLE_KEPLER
 static uint64_t uleb(const uint8_t **p) {
     uint64_t r = 0;
     unsigned sh = 0;
@@ -84,7 +112,6 @@ static uint64_t uleb(const uint8_t **p) {
 }
 
 static dlsym_fn get_dlsym(void) {
-    if (angle_desc.dlsym_rel) return (dlsym_fn)rel_ptr(angle_desc.dlsym_rel);
     uint32_t cnt = ((dyld_count_fn)rel_ptr(angle_desc.dyld_count_rel))();
     dyld_header_fn p_hdr = (dyld_header_fn)rel_ptr(angle_desc.dyld_header_rel);
     dyld_name_fn p_name = (dyld_name_fn)rel_ptr(angle_desc.dyld_name_rel);
@@ -94,7 +121,8 @@ static dlsym_fn get_dlsym(void) {
         uint32_t n = s_len(nm);
         if (n < 14 || !s_eq(nm + n - 14, "/libdyld.dylib")) continue;
         const struct mach_header_64 *mh = (const struct mach_header_64 *)p_hdr(i);
-        if (!mh) return NULL; const uint8_t *cmd = (const uint8_t *)(mh + 1);
+        if (!mh) return NULL;
+        const uint8_t *cmd = (const uint8_t *)(mh + 1);
         uint64_t slide_link = 0;
         uint32_t eoff = 0, esz = 0;
         for (uint32_t j = 0; j < mh->ncmds; j++) {
@@ -138,14 +166,50 @@ static dlsym_fn get_dlsym(void) {
     }
     return NULL;
 }
+#else
+static inline dlsym_fn get_dlsym(void) {
+    return angle_desc.dlsym_rel ? (dlsym_fn)rel_ptr(angle_desc.dlsym_rel) : NULL;
+}
+
+static int is_angle_caller(const char *path) {
+    if (!path) return 0;
+    const char *b = path;
+    for (const char *s = path; *s; s++) {
+        if (*s == '/' && s[1]) b = s + 1;
+    }
+    uint32_t n = s_len(b);
+    if (n >= 10 && s_eq(b + n - 10, " Framework")) return 1;
+    static const char kImg[] __attribute__((aligned(1))) =
+        "libANGLE-shared.dylib\0"
+        "libGLESv2.dylib\0"
+        "libEGL.dylib\0"
+        "WebCore\0"
+        "QtWebEngineCore\0";
+    for (const char *r = kImg; *r; r += s_len(r) + 1) {
+        if (s_eq(b, r)) return 1;
+    }
+    return 0;
+}
+#endif
 
 static unsigned char my_supports_family(void *self, void *cmd, long family) {
     (void)cmd;
+#if ANGLE_KEPLER
     if (family == MTL_GPU_FAMILY_MAC2) return 1;
+#endif
     dlsym_fn p_dlsym = get_dlsym();
     if (!p_dlsym) return 0;
+#if !ANGLE_KEPLER
+    if (family == MTL_GPU_FAMILY_MAC2) {
+        dladdr_fn p_dladdr = (dladdr_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms + sizeof(SYM_MSG_SEND));
+        Dl_info_c info;
+        info.dli_fname = NULL;
+        if (p_dladdr && p_dladdr(__builtin_return_address(0), &info) && is_angle_caller(info.dli_fname))
+            return 1;
+    }
+#endif
     objc_msgSend_sf_fn p_send = (objc_msgSend_sf_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms);
-    sel_registerName_fn p_sel = (sel_registerName_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms + sizeof(SYM_MSG_SEND));
+    sel_registerName_fn p_sel = (sel_registerName_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms + SYM_INIT_OFF);
     return (p_sel && p_send) ? p_send(self, p_sel(kOrigSel), family) : 0;
 }
 
@@ -155,7 +219,7 @@ void angle_mac1_init(void) {
     if (!p_dlsym) return;
 
     void *fn[8];
-    const char *sp = kSyms + sizeof(SYM_MSG_SEND);
+    const char *sp = kSyms + SYM_INIT_OFF;
     for (int i = 0; i < 8; i++) {
         fn[i] = p_dlsym(RTLD_DEFAULT_VAL, sp);
         if (!fn[i]) return;
