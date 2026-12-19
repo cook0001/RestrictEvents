@@ -239,7 +239,7 @@ struct AngleMtl2Target {
 	const char *path;
 	uint32_t hookOff;
 	uint8_t hookLen;
-	uint8_t expectedSig[16];
+	uint8_t expectedSig[32];
 	uint32_t caveOff;
 	int32_t dlsymStubOff;
 	int32_t dyldCountOff;
@@ -247,62 +247,123 @@ struct AngleMtl2Target {
 	int32_t dyldNameOff;
 };
 
+static_assert(sizeof(kAngleIntelPayload) <= 0x800, "Intel payload must fit in half of page 0x2000 for dual-slot Haswell support");
+
 static const uint8_t kAngleKeplerTextStartSig[8] = {
 	0x55, 0x48, 0x89, 0xE5, 0x41, 0x56, 0x53, 0x49
 };
 
 static const AngleMtl2Target kAngleMtl2Targets[] = {
 	{
+		// Intel Ivy Bridge (PSP 2.0.10: 11.7.10-3802[-21/-24]; PSP 1.9.7: 11.7.10)
 		"/System/Library/Extensions/AppleIntelHD4000GraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelHD4000GraphicsMTLDriver",
 		0x19979,
 		5,
-		{ 0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38 },
+		{
+			0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38,
+			0x48, 0x8B, 0x0D, 0x30, 0x60, 0xDD, 0x21, 0x48, 0x89, 0x48, 0x08, 0x48, 0x8B, 0x35, 0xB5, 0x5B
+		},
 		0x2000,
 		0x4F414,
 		0, 0, 0
 	},
 	{
+		// Intel Ivy Bridge (PSP 1.9.7: 11.7.10-22 wrapped driver)
+		"/System/Library/Extensions/AppleIntelHD4000GraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelHD4000GraphicsMTLDriver_real",
+		0x19979,
+		5,
+		{
+			0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38,
+			0x48, 0x8B, 0x0D, 0x30, 0x60, 0xDD, 0x21, 0x48, 0x89, 0x48, 0x08, 0x48, 0x8B, 0x35, 0xB5, 0x5B
+		},
+		0x2000,
+		0x4F414,
+		0, 0, 0
+	},
+	{
+		// Intel Haswell (PSP 2.0.10: 12.7.6-3802[-24])
 		"/System/Library/Extensions/AppleIntelHD5000GraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelHD5000GraphicsMTLDriver",
 		0x16DB5,
 		5,
-		{ 0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38 },
+		{
+			0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38,
+			0x48, 0x8B, 0x0D, 0x14, 0xB6, 0xFC, 0x32, 0x48, 0x89, 0x48, 0x08, 0x48, 0x8B, 0x35, 0x69, 0xB0
+		},
 		0x2000,
 		0x5F92C,
 		0, 0, 0
 	},
 	{
+		// Intel Haswell (PSP 1.9.7 / OCLP 2.x: 12.5)
+		"/System/Library/Extensions/AppleIntelHD5000GraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelHD5000GraphicsMTLDriver",
+		0x16DA5,
+		5,
+		{
+			0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38,
+			0x48, 0x8B, 0x0D, 0x34, 0xF6, 0xFB, 0x32, 0x48, 0x89, 0x48, 0x08, 0x48, 0x8B, 0x35, 0x89, 0xF0
+		},
+		0x2800,
+		0x5F92C,
+		0, 0, 0
+	},
+	{
+		// Intel Broadwell (PSP 1.9.7 & 2.0.10: 12.5-22 / 12.5-24 wrapped driver)
 		"/System/Library/Extensions/AppleIntelBDWGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelBDWGraphicsMTLDriver_real",
 		0x19DFD,
 		5,
-		{ 0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38 },
+		{
+			0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38,
+			0x48, 0x8B, 0x0D, 0xB4, 0x60, 0x0C, 0x33, 0x48, 0x89, 0x48, 0x08, 0x48, 0x8B, 0x35, 0xD9, 0x5A
+		},
 		0x2000,
 		0x62B4E,
 		0, 0, 0
 	},
 	{
+		// Intel Broadwell (PSP 2.0.10: 12.5-25 Tahoe direct driver)
 		"/System/Library/Extensions/AppleIntelBDWGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelBDWGraphicsMTLDriver",
 		0x19DFD,
 		5,
-		{ 0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38 },
+		{
+			0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x18, 0x48, 0x8D, 0x45, 0xE8, 0x48, 0x89, 0x38,
+			0x48, 0x8B, 0x0D, 0xB4, 0x60, 0x0C, 0x33, 0x48, 0x89, 0x48, 0x08, 0x48, 0x8B, 0x35, 0xD9, 0x5A
+		},
 		0x2000,
 		0x62B4E,
 		0, 0, 0
 	},
 	{
+		// NVIDIA Kepler (PSP 2.0.10: 12.0 Beta 6[-21/-3802/-3802-24/-3802-25])
 		"/System/Library/Extensions/GeForceMTLDriver.bundle/Contents/MacOS/GeForceMTLDriver",
 		0x108DA6,
 		6,
-		{ 0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xEC },
+		{
+			0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xEC,
+			0x78, 0x48, 0x8B, 0x05, 0x0A, 0xBD, 0x65, 0x30, 0x48, 0x8B, 0x00, 0x48, 0x89, 0x45, 0xD0, 0x48
+		},
 		0x11C0,
 		0,
 		0x18792A, 0x187918, 0x18791E
+	},
+	{
+		// NVIDIA Kepler (PSP 1.9.7 / OCLP 2.x: 11.0 Beta 3[-22])
+		"/System/Library/Extensions/GeForceMTLDriver.bundle/Contents/MacOS/GeForceMTLDriver",
+		0x107194,
+		6,
+		{
+			0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xEC,
+			0x78, 0x48, 0x8B, 0x05, 0xEC, 0x91, 0x0B, 0x00, 0x48, 0x8B, 0x00, 0x48, 0x89, 0x45, 0xD0, 0x48
+		},
+		0x2580,
+		0,
+		0x1876B8, 0x1876A6, 0x1876AC
 	},
 };
 
 static inline bool isAngleMtl2PageOffset(memory_object_offset_t pageOffset) {
 	return pageOffset == 0x1000 || pageOffset == 0x2000 ||
 		pageOffset == 0x16000 || pageOffset == 0x19000 ||
-		pageOffset == 0x108000;
+		pageOffset == 0x107000 || pageOffset == 0x108000;
 }
 
 static bool patchAngleMtl2Page(const char *path, memory_object_offset_t pageOffset, void *data, vm_size_t size) {
@@ -310,6 +371,10 @@ static bool patchAngleMtl2Page(const char *path, memory_object_offset_t pageOffs
 		return false;
 
 	auto *page = static_cast<uint8_t *>(data);
+	bool patched = false;
+	bool checkedZeroPage = false;
+	bool isZeroPage = false;
+
 	for (const auto &target : kAngleMtl2Targets) {
 		if (strcmp(path, target.path) != 0)
 			continue;
@@ -322,24 +387,38 @@ static bool patchAngleMtl2Page(const char *path, memory_object_offset_t pageOffs
 			const size_t payloadSize = target.dlsymStubOff != 0 ? sizeof(kAngleIntelPayload) : sizeof(kAngleKeplerPayload);
 			const size_t caveInPage = target.caveOff & (PAGE_SIZE - 1);
 			if (caveInPage + payloadSize > PAGE_SIZE)
-				return false;
+				continue;
 
 			if (target.dlsymStubOff != 0) {
 				// Intel real drivers have an all-zero page at 0x2000; wrapper shims do not.
-				for (size_t i = 0; i < PAGE_SIZE; i++) {
-					if (page[i] != 0)
-						return false;
+				// Check once before populating so non-overlapping slots on page 0x2000 both install.
+				if (!checkedZeroPage) {
+					isZeroPage = true;
+					for (size_t i = 0; i < PAGE_SIZE; i++) {
+						if (page[i] != 0) {
+							isZeroPage = false;
+							break;
+						}
+					}
+					checkedZeroPage = true;
 				}
+				if (!isZeroPage)
+					continue;
 			} else {
 				const size_t textStartInPage = caveInPage + payloadSize;
 				if (textStartInPage + sizeof(kAngleKeplerTextStartSig) > PAGE_SIZE)
-					return false;
+					continue;
 				if (memcmp(page + textStartInPage, kAngleKeplerTextStartSig, sizeof(kAngleKeplerTextStartSig)) != 0)
-					return false;
+					continue;
+				bool caveZero = true;
 				for (size_t i = 0; i < payloadSize; i++) {
-					if (page[caveInPage + i] != 0)
-						return false;
+					if (page[caveInPage + i] != 0) {
+						caveZero = false;
+						break;
+					}
 				}
+				if (!caveZero)
+					continue;
 			}
 
 			uint8_t *dst = page + caveInPage;
@@ -363,15 +442,16 @@ static bool patchAngleMtl2Page(const char *path, memory_object_offset_t pageOffs
 			memcpy(dst + kAngleDriverDescOff, desc, sizeof(desc));
 
 			DBGLOG("rev", "patched ANGLE Mac1 cave in %s at 0x%x", path, target.caveOff);
-			return true;
+			patched = true;
+			continue;
 		}
 
 		if (pageOffset == hookPage) {
 			const size_t hookInPage = target.hookOff & (PAGE_SIZE - 1);
 			if (hookInPage + sizeof(target.expectedSig) > PAGE_SIZE)
-				return false;
+				continue;
 			if (memcmp(page + hookInPage, target.expectedSig, sizeof(target.expectedSig)) != 0)
-				return false;
+				continue;
 
 			int32_t jmpToCave = static_cast<int32_t>(
 				static_cast<int64_t>(target.caveOff) -
@@ -385,11 +465,9 @@ static bool patchAngleMtl2Page(const char *path, memory_object_offset_t pageOffs
 			DBGLOG("rev", "patched ANGLE Mac1 hook in %s at 0x%x", path, target.hookOff);
 			return true;
 		}
-
-		return false;
 	}
 
-	return false;
+	return patched;
 }
 
 static mach_vm_address_t orgMacIokitCheckGetProperty;
