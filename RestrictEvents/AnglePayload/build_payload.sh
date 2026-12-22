@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Rebuilds the position-independent x86_64 userspace payloads embedded as
-# kAngleIntelPayload and kAngleKeplerPayload in ../AngleMetal.hpp.
+# kAngleIntelPayload, kAngleKeplerPayload, and kAngleKeplerLegacyPayload in ../AngleMetal.hpp.
 set -eu
 
 DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -17,11 +17,12 @@ clang -arch x86_64 -c "$DIR/angle_mac1_trampoline.S" -o "$TMPDIR/tramp.o"
 build_variant() {
 	name="$1"
 	kepler_flag="$2"
-	limit="$3"
-	pad_to="$4"
-	out_bin="$5"
+	math_shim_flag="$3"
+	limit="$4"
+	pad_to="$5"
+	out_bin="$6"
 
-	clang -arch x86_64 -Oz -DANGLE_KEPLER="$kepler_flag" \
+	clang -arch x86_64 -Oz -DANGLE_KEPLER="$kepler_flag" -DANGLE_MATH_SHIM="$math_shim_flag" \
 		-fomit-frame-pointer -fPIC -fno-builtin \
 		-fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
 		-fno-jump-tables -fno-exceptions -fvisibility=hidden -mstack-alignment=16 \
@@ -67,5 +68,6 @@ print(f"Built {name} payload: {filesize} bytes (output {len(blob)} bytes, limit 
 PY
 }
 
-build_variant intel  0 4096 0    "$OUT_DIR/flat_intel.bin"
-build_variant kepler 1 1808 1808 "$OUT_DIR/flat_kepler.bin"
+build_variant intel         0 1 2048 0    "$OUT_DIR/flat_intel.bin"
+build_variant kepler        1 0 1808 1808 "$OUT_DIR/flat_kepler.bin"
+build_variant kepler_legacy 1 1 2304 2304 "$OUT_DIR/flat_kepler_legacy.bin"

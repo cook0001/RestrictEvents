@@ -10,6 +10,10 @@
 #define ANGLE_KEPLER 0
 #endif
 
+#ifndef ANGLE_MATH_SHIM
+#define ANGLE_MATH_SHIM 1
+#endif
+
 #include <stdint.h>
 #include <stddef.h>
 #if ANGLE_KEPLER
@@ -51,6 +55,9 @@ typedef int (*class_addMethod_fn)(void *, void *, void *, const char *);
 typedef void *(*method_getImplementation_fn)(void *);
 typedef void *(*method_setImplementation_fn)(void *, void *);
 typedef unsigned char (*objc_msgSend_sf_fn)(void *, void *, long);
+#if ANGLE_MATH_SHIM
+#define MTL_MATH_MODE_FAST 2L
+#endif
 
 extern const uint8_t angle_trampoline[] __attribute__((visibility("hidden")));
 extern const struct AngleDriverDesc angle_desc __attribute__((visibility("hidden")));
@@ -94,33 +101,40 @@ static int s_pfx(const char *s, const char *p) {
     return 1;
 }
 
+#if !ANGLE_KEPLER
 static int s_eq(const char *a, const char *b) {
     while (*a && *a == *b) { a++; b++; }
     return *a == *b;
 }
+#endif
 
 #if ANGLE_KEPLER
-static uint64_t uleb(const uint8_t **p) {
+struct Uleb {
+    const uint8_t *p;
+    uint64_t v;
+};
+
+static struct Uleb uleb(const uint8_t *p) {
     uint64_t r = 0;
     unsigned sh = 0;
-    for (;;) {
-        uint8_t b = *(*p)++;
+    uint8_t b;
+    do {
+        b = *p++;
         r |= ((uint64_t)(b & 0x7f)) << sh;
-        if (!(b & 0x80)) return r;
         sh += 7;
-    }
+    } while (b & 0x80);
+    return (struct Uleb){ p, r };
 }
 
 static dlsym_fn get_dlsym(void) {
     uint32_t cnt = ((dyld_count_fn)rel_ptr(angle_desc.dyld_count_rel))();
-    dyld_header_fn p_hdr = (dyld_header_fn)rel_ptr(angle_desc.dyld_header_rel);
     dyld_name_fn p_name = (dyld_name_fn)rel_ptr(angle_desc.dyld_name_rel);
     for (uint32_t i = 0; i < cnt; i++) {
         const char *nm = p_name(i);
         if (!nm) continue;
         uint32_t n = s_len(nm);
-        if (n < 14 || !s_eq(nm + n - 14, "/libdyld.dylib")) continue;
-        const struct mach_header_64 *mh = (const struct mach_header_64 *)p_hdr(i);
+        if (n < 14 || !s_pfx(nm + n - 14, "/libdyld.dylib")) continue;
+        const struct mach_header_64 *mh = (const struct mach_header_64 *)((dyld_header_fn)rel_ptr(angle_desc.dyld_header_rel))(i);
         if (!mh) return NULL;
         const uint8_t *cmd = (const uint8_t *)(mh + 1);
         uint64_t slide_link = 0;
@@ -139,25 +153,29 @@ static dlsym_fn get_dlsym(void) {
             }
             cmd += lc->cmdsize;
         }
-        if (!eoff || !esz) return NULL;
+        if (!eoff) return NULL;
+        if (!esz) return NULL;
         const uint8_t *st = (const uint8_t *)((uintptr_t)mh + (uintptr_t)slide_link + eoff);
         const uint8_t *en = st + esz, *p = st;
         const char *s = "_dlsym";
         while (p < en) {
-            uint64_t term = uleb(&p);
+            struct Uleb u = uleb(p);
+            p = u.p;
             if (!*s) {
-                if (!term || (uleb(&p) & (EXPORT_SYMBOL_FLAGS_KIND_MASK | EXPORT_SYMBOL_FLAGS_REEXPORT))) return NULL;
-                return (dlsym_fn)((uintptr_t)mh + uleb(&p));
+                if (!u.v) return NULL;
+                u = uleb(p);
+                if (u.v & (EXPORT_SYMBOL_FLAGS_KIND_MASK | EXPORT_SYMBOL_FLAGS_REEXPORT)) return NULL;
+                return (dlsym_fn)((uintptr_t)mh + uleb(u.p).v);
             }
-            p += term;
+            p += u.v;
             if (p >= en) return NULL;
             uint8_t nc = *p++;
             while (nc-- && p < en) {
                 const char *edge = (const char *)p;
                 uint32_t el = s_len(edge);
-                p += el + 1;
-                uint64_t coff = uleb(&p);
-                if (s_pfx(s, edge)) { s += el; p = st + coff; goto next_node; }
+                u = uleb(p + el + 1);
+                p = u.p;
+                if (s_pfx(s, edge)) { s += el; p = st + u.v; goto next_node; }
             }
             return NULL;
         next_node:;
@@ -192,15 +210,24 @@ static int is_angle_caller(const char *path) {
 }
 #endif
 
+__attribute__((noinline))
+static unsigned char send_sel_long(void *self, const char *sel_name, long arg) {
+    dlsym_fn p_dlsym = get_dlsym();
+    if (!p_dlsym) return 0;
+    objc_msgSend_sf_fn p_send = (objc_msgSend_sf_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms);
+    if (!p_send) return 0;
+    sel_registerName_fn p_sel = (sel_registerName_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms + SYM_INIT_OFF);
+    return p_sel ? p_send(self, p_sel(sel_name), arg) : 0;
+}
+
 static unsigned char my_supports_family(void *self, void *cmd, long family) {
     (void)cmd;
 #if ANGLE_KEPLER
     if (family == MTL_GPU_FAMILY_MAC2) return 1;
-#endif
-    dlsym_fn p_dlsym = get_dlsym();
-    if (!p_dlsym) return 0;
-#if !ANGLE_KEPLER
+#else
     if (family == MTL_GPU_FAMILY_MAC2) {
+        dlsym_fn p_dlsym = get_dlsym();
+        if (!p_dlsym) return 0;
         dladdr_fn p_dladdr = (dladdr_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms + sizeof(SYM_MSG_SEND));
         Dl_info_c info;
         info.dli_fname = NULL;
@@ -208,10 +235,28 @@ static unsigned char my_supports_family(void *self, void *cmd, long family) {
             return 1;
     }
 #endif
-    objc_msgSend_sf_fn p_send = (objc_msgSend_sf_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms);
-    sel_registerName_fn p_sel = (sel_registerName_fn)p_dlsym(RTLD_DEFAULT_VAL, kSyms + SYM_INIT_OFF);
-    return (p_sel && p_send) ? p_send(self, p_sel(kOrigSel), family) : 0;
+    return send_sel_long(self, kOrigSel, family);
 }
+
+#if ANGLE_MATH_SHIM
+static void my_set_math_mode(void *self, void *cmd, long mode) {
+    (void)cmd;
+    send_sel_long(self, "setFastMathEnabled:", mode == MTL_MATH_MODE_FAST);
+}
+
+static void my_set_math_fp(void *self, void *cmd, long funcs) {
+    (void)self;
+    (void)cmd;
+    (void)funcs;
+}
+
+__attribute__((noinline))
+static void add_math_setter(void *cls, void **fn, const char *sel_name, void *imp) {
+    void *s = ((sel_registerName_fn)fn[0])(sel_name);
+    if (!((class_getInstanceMethod_fn)fn[4])(cls, s))
+        ((class_addMethod_fn)fn[5])(cls, s, imp, "v@:q");
+}
+#endif
 
 __attribute__((visibility("hidden")))
 void angle_mac1_init(void) {
@@ -229,7 +274,7 @@ void angle_mac1_init(void) {
     const char *prog = ((getprogname_fn)fn[1])();
     if (!prog || !*prog) return;
 
-    if (s_eq(prog, "zen")) goto matched;
+    if (s_pfx(prog, "zen") && !prog[3]) goto matched;
     for (const char *q = prog; *q; q++) {
         if (s_pfx(q, " Helper") && (!q[7] || (q[7] == ' ' && q[8] == '('))) goto matched;
     }
@@ -253,11 +298,13 @@ void angle_mac1_init(void) {
     return;
 
 matched:;
-    void *cls = ((objc_getClass_fn)fn[3])("_MTLDevice");
+    objc_getClass_fn p_getcls = (objc_getClass_fn)fn[3];
+    void *cls = p_getcls("_MTLDevice");
     if (!cls) return;
 
     sel_registerName_fn p_sel = (sel_registerName_fn)fn[0];
     class_getInstanceMethod_fn p_getm = (class_getInstanceMethod_fn)fn[4];
+    class_addMethod_fn p_addm = (class_addMethod_fn)fn[5];
     void *orig_sel = p_sel(kOrigSel);
     if (p_getm(cls, orig_sel)) return;
 
@@ -265,12 +312,21 @@ matched:;
     if (!m) return;
 
     void *orig_imp = ((method_getImplementation_fn)fn[6])(m);
-    if (orig_imp && ((class_addMethod_fn)fn[5])(cls, orig_sel, orig_imp, "B@:q")) {
-        ((setenv_fn)fn[2])(
+    if (orig_imp && p_addm(cls, orig_sel, orig_imp, "B@:q")) {
+        setenv_fn p_set = (setenv_fn)fn[2];
+        p_set(
             "ANGLE_FEATURE_OVERRIDES_DISABLED",
             "disableMetalOnNvidia:hasTextureSwizzle:hasDepthAutoResolve:hasStencilAutoResolve:allowRenderpassWithoutAttachment",
             0
         );
+        p_set("ANGLE_FEATURE_OVERRIDES_ENABLED", "hasEvents", 0);
         ((method_setImplementation_fn)fn[7])(m, (void *)&my_supports_family);
+#if ANGLE_MATH_SHIM
+        void *co_cls = p_getcls("MTLCompileOptionsInternal");
+        if (co_cls) {
+            add_math_setter(co_cls, fn, "setMathMode:", (void *)&my_set_math_mode);
+            add_math_setter(co_cls, fn, "setMathFloatingPointFunctions:", (void *)&my_set_math_fp);
+        }
+#endif
     }
 }

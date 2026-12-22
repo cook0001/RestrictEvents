@@ -9,6 +9,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,10 +25,11 @@ static BOOL fake_mac1_supportsFamily(id self, SEL _cmd, MTLGPUFamily family) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <intel|kepler> <progname> [caller_dylib]\n", argv[0]);
+        fprintf(stderr, "usage: %s <intel|kepler|kepler_legacy> <progname> [caller_dylib]\n", argv[0]);
         return 2;
     }
-    int is_kepler = (strcmp(argv[1], "kepler") == 0);
+    int is_kepler = (strcmp(argv[1], "kepler") == 0 || strcmp(argv[1], "kepler_legacy") == 0);
+    int is_kepler_legacy = (strcmp(argv[1], "kepler_legacy") == 0);
     setprogname(argv[2]);
 
     // Replace -[_MTLDevice supportsFamily:] with our Mac1 simulator BEFORE payload runs
@@ -42,7 +44,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    const char *blob_path = is_kepler ? "flat_kepler.bin" : "flat_intel.bin";
+    const char *blob_path = is_kepler_legacy ? "flat_kepler_legacy.bin" : (is_kepler ? "flat_kepler.bin" : "flat_intel.bin");
     FILE *f = fopen(blob_path, "rb");
     if (!f) { perror(blob_path); return 1; }
     fseek(f, 0, SEEK_END);
@@ -134,17 +136,24 @@ int main(int argc, char **argv) {
     init_fn fn = (init_fn)hook;
     uint64_t r1 = fn(0x1111222233334444ULL, 0x5555666677778888ULL, 0x12345678ULL);
     const char *env_after_first = getenv("ANGLE_FEATURE_OVERRIDES_DISABLED");
+    const char *env_en_after_first = getenv("ANGLE_FEATURE_OVERRIDES_ENABLED");
     char *saved_env = env_after_first ? strdup(env_after_first) : NULL;
+    char *saved_env_en = env_en_after_first ? strdup(env_en_after_first) : NULL;
     // Clear env between call 1 and call 2 to confirm setenv is not re-invoked after installation
     unsetenv("ANGLE_FEATURE_OVERRIDES_DISABLED");
+    unsetenv("ANGLE_FEATURE_OVERRIDES_ENABLED");
     uint64_t r2 = fn(0x1111222233334444ULL, 0x5555666677778888ULL, 0x12345678ULL);
-    if (getenv("ANGLE_FEATURE_OVERRIDES_DISABLED") != NULL) {
+    if (getenv("ANGLE_FEATURE_OVERRIDES_DISABLED") != NULL || getenv("ANGLE_FEATURE_OVERRIDES_ENABLED") != NULL) {
         fprintf(stderr, "FAIL: setenv ran again on second initWithAcceleratorPort: call!\n");
         return 1;
     }
     if (saved_env) {
         setenv("ANGLE_FEATURE_OVERRIDES_DISABLED", saved_env, 1);
         free(saved_env);
+    }
+    if (saved_env_en) {
+        setenv("ANGLE_FEATURE_OVERRIDES_ENABLED", saved_env_en, 1);
+        free(saved_env_en);
     }
     uint64_t expected = (0x1111222233334444ULL ^ 0x5555666677778888ULL ^ 0x12345678ULL) + 0x42;
     if (r1 != expected || r2 != expected) {
@@ -153,6 +162,7 @@ int main(int argc, char **argv) {
     }
 
     const char *env = getenv("ANGLE_FEATURE_OVERRIDES_DISABLED");
+    const char *env_en = getenv("ANGLE_FEATURE_OVERRIDES_ENABLED");
     BOOL mac2 = [dev supportsFamily:MTLGPUFamilyMac2];
     BOOL mac1 = [dev supportsFamily:MTLGPUFamilyMac1];
     BOOL apple1 = [dev supportsFamily:MTLGPUFamilyApple1];
@@ -166,7 +176,18 @@ int main(int argc, char **argv) {
         mac1 = probe(dev, MTLGPUFamilyMac1);
         apple1 = probe(dev, MTLGPUFamilyApple1);
     }
-    printf("mode=%s prog=%s caller=%s mac2=%d mac1=%d apple1=%d env=%s\n",
-           argv[1], argv[2], argc >= 4 ? argv[3] : "(self)", mac2, mac1, apple1, env ? env : "(null)");
+    MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
+    BOOL hasMathMode = [opts respondsToSelector:@selector(setMathMode:)];
+    BOOL hasMathFp = [opts respondsToSelector:@selector(setMathFloatingPointFunctions:)];
+    if (hasMathMode) {
+        ((void (*)(id, SEL, long))objc_msgSend)(opts, @selector(setMathMode:), 0L);
+        ((void (*)(id, SEL, long))objc_msgSend)(opts, @selector(setMathMode:), 2L);
+    }
+    if (hasMathFp) {
+        ((void (*)(id, SEL, long))objc_msgSend)(opts, @selector(setMathFloatingPointFunctions:), 1L);
+    }
+    printf("mode=%s prog=%s caller=%s mac2=%d mac1=%d apple1=%d math=%d/%d env=%s env_en=%s\n",
+           argv[1], argv[2], argc >= 4 ? argv[3] : "(self)", mac2, mac1, apple1,
+           hasMathMode, hasMathFp, env ? env : "(null)", env_en ? env_en : "(null)");
     return 0;
 }
