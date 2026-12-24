@@ -14,6 +14,16 @@
 #define ANGLE_MATH_SHIM 1
 #endif
 
+#ifndef ANGLE_CALLER_SCOPE
+#define ANGLE_CALLER_SCOPE (!ANGLE_KEPLER)
+#endif
+
+#if ANGLE_KEPLER
+#define ANGLE_DEV_CLASS "NVMTLDevice"
+#else
+#define ANGLE_DEV_CLASS "MTLIGAccelDevice"
+#endif
+
 #include <stdint.h>
 #include <stddef.h>
 #if ANGLE_KEPLER
@@ -30,7 +40,7 @@ struct AngleDriverDesc {
     int32_t dyld_name_rel;
 };
 
-#if !ANGLE_KEPLER
+#if ANGLE_CALLER_SCOPE
 typedef struct {
     const char *dli_fname;
     void *dli_fbase;
@@ -53,7 +63,6 @@ typedef void *(*sel_registerName_fn)(const char *);
 typedef void *(*class_getInstanceMethod_fn)(void *, void *);
 typedef int (*class_addMethod_fn)(void *, void *, void *, const char *);
 typedef void *(*method_getImplementation_fn)(void *);
-typedef void *(*method_setImplementation_fn)(void *, void *);
 typedef unsigned char (*objc_msgSend_sf_fn)(void *, void *, long);
 #if ANGLE_MATH_SHIM
 #define MTL_MATH_MODE_FAST 2L
@@ -63,7 +72,7 @@ extern const uint8_t angle_trampoline[] __attribute__((visibility("hidden")));
 extern const struct AngleDriverDesc angle_desc __attribute__((visibility("hidden")));
 
 #define SYM_MSG_SEND "objc_msgSend"
-#if !ANGLE_KEPLER
+#if ANGLE_CALLER_SCOPE
 #define SYM_DLADDR   "dladdr"
 #define SYM_INIT_OFF (sizeof(SYM_MSG_SEND) + sizeof(SYM_DLADDR))
 #else
@@ -74,7 +83,7 @@ extern const struct AngleDriverDesc angle_desc __attribute__((visibility("hidden
 static const char kOrigSel[] __attribute__((aligned(1))) = "_re_sf:";
 static const char kSyms[] __attribute__((aligned(1))) =
     SYM_MSG_SEND "\0"
-#if !ANGLE_KEPLER
+#if ANGLE_CALLER_SCOPE
     SYM_DLADDR "\0"
 #endif
     SYM_SEL_REG "\0"
@@ -83,8 +92,7 @@ static const char kSyms[] __attribute__((aligned(1))) =
     "objc_getClass\0"
     "class_getInstanceMethod\0"
     "class_addMethod\0"
-    "method_getImplementation\0"
-    "method_setImplementation\0";
+    "method_getImplementation\0";
 
 static inline void *rel_ptr(int32_t rel) {
     return (void *)(angle_trampoline + (intptr_t)rel);
@@ -101,7 +109,7 @@ static int s_pfx(const char *s, const char *p) {
     return 1;
 }
 
-#if !ANGLE_KEPLER
+#if ANGLE_CALLER_SCOPE
 static int s_eq(const char *a, const char *b) {
     while (*a && *a == *b) { a++; b++; }
     return *a == *b;
@@ -188,7 +196,9 @@ static dlsym_fn get_dlsym(void) {
 static inline dlsym_fn get_dlsym(void) {
     return angle_desc.dlsym_rel ? (dlsym_fn)rel_ptr(angle_desc.dlsym_rel) : NULL;
 }
+#endif
 
+#if ANGLE_CALLER_SCOPE
 static int is_angle_caller(const char *path) {
     if (!path) return 0;
     const char *b = path;
@@ -222,9 +232,7 @@ static unsigned char send_sel_long(void *self, const char *sel_name, long arg) {
 
 static unsigned char my_supports_family(void *self, void *cmd, long family) {
     (void)cmd;
-#if ANGLE_KEPLER
-    if (family == MTL_GPU_FAMILY_MAC2) return 1;
-#else
+#if ANGLE_CALLER_SCOPE
     if (family == MTL_GPU_FAMILY_MAC2) {
         dlsym_fn p_dlsym = get_dlsym();
         if (!p_dlsym) return 0;
@@ -234,6 +242,8 @@ static unsigned char my_supports_family(void *self, void *cmd, long family) {
         if (p_dladdr && p_dladdr(__builtin_return_address(0), &info) && is_angle_caller(info.dli_fname))
             return 1;
     }
+#else
+    if (family == MTL_GPU_FAMILY_MAC2) return 1;
 #endif
     return send_sel_long(self, kOrigSel, family);
 }
@@ -263,9 +273,9 @@ void angle_mac1_init(void) {
     dlsym_fn p_dlsym = get_dlsym();
     if (!p_dlsym) return;
 
-    void *fn[8];
+    void *fn[7];
     const char *sp = kSyms + SYM_INIT_OFF;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 7; i++) {
         fn[i] = p_dlsym(RTLD_DEFAULT_VAL, sp);
         if (!fn[i]) return;
         sp += s_len(sp) + 1;
@@ -299,7 +309,7 @@ void angle_mac1_init(void) {
 
 matched:;
     objc_getClass_fn p_getcls = (objc_getClass_fn)fn[3];
-    void *cls = p_getcls("_MTLDevice");
+    void *cls = p_getcls(ANGLE_DEV_CLASS);
     if (!cls) return;
 
     sel_registerName_fn p_sel = (sel_registerName_fn)fn[0];
@@ -308,7 +318,8 @@ matched:;
     void *orig_sel = p_sel(kOrigSel);
     if (p_getm(cls, orig_sel)) return;
 
-    void *m = p_getm(cls, p_sel("supportsFamily:"));
+    void *sf_sel = p_sel("supportsFamily:");
+    void *m = p_getm(cls, sf_sel);
     if (!m) return;
 
     void *orig_imp = ((method_getImplementation_fn)fn[6])(m);
@@ -320,7 +331,6 @@ matched:;
             0
         );
         p_set("ANGLE_FEATURE_OVERRIDES_ENABLED", "hasEvents", 0);
-        ((method_setImplementation_fn)fn[7])(m, (void *)&my_supports_family);
 #if ANGLE_MATH_SHIM
         void *co_cls = p_getcls("MTLCompileOptionsInternal");
         if (co_cls) {
@@ -328,5 +338,6 @@ matched:;
             add_math_setter(co_cls, fn, "setMathFloatingPointFunctions:", (void *)&my_set_math_fp);
         }
 #endif
+        p_addm(cls, sf_sel, (void *)&my_supports_family, "B@:q");
     }
 }
