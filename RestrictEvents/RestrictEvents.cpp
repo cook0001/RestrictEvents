@@ -619,6 +619,8 @@ PluginConfiguration ADDPR(config) {
 
 						if (enableAnglePatching && getKernelVersion() >= KernelVersion::Monterey)
 							rerouteAngleModel(patcher);
+						if (enableMtl2Patching && getKernelVersion() >= KernelVersion::Monterey)
+							initAngleMtl2PageHelpers(patcher);
 					}
 					// Perform regardless of Normal vs Installer
 					if ((getKernelVersion() >= KernelVersion::Monterey ||

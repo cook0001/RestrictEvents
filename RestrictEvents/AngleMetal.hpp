@@ -7,6 +7,7 @@
 //
 //  Addresses ANGLE Metal SMBIOS and MTLGPUFamilyMac1 blacklists documented by
 //  Jazzzny in dortania/OpenCore-Legacy-Patcher#1192.
+//  Patched page modify-bit cleanup for deep standby credited to OKonnel.
 //
 
 #ifndef AngleMetal_h
@@ -563,6 +564,48 @@ static const AngleMtl2Target kAngleMtl2Targets[] = {
 	},
 };
 
+using AnglePmapFindPhysFn = uint32_t (*)(void *, uint64_t);
+using AnglePmapClearModifyFn = void (*)(uint32_t);
+static AnglePmapFindPhysFn fnAnglePmapFindPhys;
+static AnglePmapClearModifyFn fnAnglePmapClearModify;
+static void **ptrAngleKernelPmap;
+
+static void initAngleMtl2PageHelpers(KernelPatcher &patcher) {
+	auto findPhys = patcher.solveSymbol(KernelPatcher::KernelID, "_pmap_find_phys");
+	if (findPhys)
+		fnAnglePmapFindPhys = reinterpret_cast<AnglePmapFindPhysFn>(findPhys);
+	else
+		patcher.clearError();
+
+	auto clearMod = patcher.solveSymbol(KernelPatcher::KernelID, "_pmap_clear_modify");
+	if (clearMod)
+		fnAnglePmapClearModify = reinterpret_cast<AnglePmapClearModifyFn>(clearMod);
+	else
+		patcher.clearError();
+
+	auto kPmap = patcher.solveSymbol(KernelPatcher::KernelID, "_kernel_pmap");
+	if (kPmap)
+		ptrAngleKernelPmap = reinterpret_cast<void **>(kPmap);
+	else
+		patcher.clearError();
+
+	if (!fnAnglePmapFindPhys || !fnAnglePmapClearModify || !ptrAngleKernelPmap)
+		SYSLOG("rev", "failed to resolve pmap helpers for ANGLE page cleanup");
+	else
+		DBGLOG("rev", "resolved pmap helpers for ANGLE patched page cleanup");
+}
+
+// Clear the physical page modify bit after in-memory cs_validate_page patching
+// so pageout/hibernation drops the clean page rather than attempting to write
+// back to a read-only sealed root volume (credit: OKonnel).
+static void clearAnglePatchedPageModifyBit(const void *page) {
+	if (!fnAnglePmapFindPhys || !fnAnglePmapClearModify || !ptrAngleKernelPmap || *ptrAngleKernelPmap == nullptr)
+		return;
+	const uint32_t pn = fnAnglePmapFindPhys(*ptrAngleKernelPmap, reinterpret_cast<uint64_t>(page));
+	if (pn != 0)
+		fnAnglePmapClearModify(pn);
+}
+
 static inline bool isAngleMtl2PageOffset(memory_object_offset_t pageOffset) {
 	return pageOffset == 0x1000 || pageOffset == 0x2000 ||
 		pageOffset == 0x16000 || pageOffset == 0x19000 ||
@@ -680,9 +723,13 @@ static bool patchAngleMtl2Page(const char *path, memory_object_offset_t pageOffs
 				page[hookInPage + 5] = 0x90;
 
 			DBGLOG("rev", "patched ANGLE Mac1 hook in %s at 0x%x", path, target.hookOff);
-			return true;
+			patched = true;
+			break;
 		}
 	}
+
+	if (patched)
+		clearAnglePatchedPageModifyBit(page);
 
 	return patched;
 }
