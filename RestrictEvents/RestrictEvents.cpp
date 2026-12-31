@@ -5,6 +5,7 @@
 //  Copyright © 2020 vit9696. All rights reserved.
 //
 
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOService.h>
 #include <Headers/kern_api.hpp>
 #include <Headers/kern_devinfo.hpp>
@@ -261,7 +262,43 @@ struct RestrictEventsPolicy {
 		return true;
 	}
 
-	static void getBlockedProcesses(BaseDeviceInfo *info) {
+	static void resolveHostModel(char *dst, size_t dstSize, const BaseDeviceInfo *info) {
+		if (!dst || dstSize == 0)
+			return;
+		dst[0] = '\0';
+
+		if (gIODTPlane != nullptr) {
+			if (auto entry = IORegistryEntry::fromPath("/", gIODTPlane)) {
+				if (auto prop = entry->copyProperty("model")) {
+					if (auto data = OSDynamicCast(OSData, prop)) {
+						const unsigned int rawLen = data->getLength();
+						auto bytes = static_cast<const char *>(data->getBytesNoCopy());
+						if (bytes != nullptr && rawLen > 0) {
+							const size_t maxCopy = dstSize - 1;
+							size_t len = 0;
+							while (len < rawLen && len < maxCopy && bytes[len] != '\0')
+								len++;
+							if (len > 0) {
+								lilu_os_memcpy(dst, bytes, len);
+								dst[len] = '\0';
+							}
+						}
+					} else if (auto str = OSDynamicCast(OSString, prop)) {
+						const char *cstr = str->getCStringNoCopy();
+						if (cstr != nullptr && cstr[0] != '\0')
+							lilu_strlcpy(dst, cstr, dstSize);
+					}
+					prop->release();
+				}
+				entry->release();
+			}
+		}
+
+		if (dst[0] == '\0' && info != nullptr)
+			lilu_strlcpy(dst, info->modelIdentifier, dstSize);
+	}
+
+	static void getBlockedProcesses(const char *hostModel) {
 		// Updates procBlacklist with list of processes to block
 		char duip[128] { "auto" };
 		if (PE_parse_boot_argn("revblock", duip, sizeof(duip))) {
@@ -275,7 +312,7 @@ struct RestrictEventsPolicy {
 		size_t i = 0;
 
 		// Disable notification prompts for mismatched memory configuration on MacPro7,1
-		if (strcmp(info->modelIdentifier, "MacPro7,1") == 0) {
+		if (hostModel != nullptr && strcmp(hostModel, "MacPro7,1") == 0) {
 			if (strstr(value, "pci", strlen("pci")) || strstr(value, "auto", strlen("auto"))) {
 				if (getKernelVersion() >= KernelVersion::Catalina) {
 					DBGLOG("rev", "disabling PCIe & memory notifications");
@@ -506,7 +543,9 @@ PluginConfiguration ADDPR(config) {
 		DBGLOG("rev", "restriction policy plugin loaded");
 		verboseProcessLogging = checkKernelArgument("-revproc");
 		auto di = BaseDeviceInfo::get();
-		RestrictEventsPolicy::getBlockedProcesses(&di);
+		char hostModel[64] {};
+		RestrictEventsPolicy::resolveHostModel(hostModel, sizeof(hostModel), &di);
+		RestrictEventsPolicy::getBlockedProcesses(hostModel);
 		RestrictEventsPolicy::processEnableUIPatch(&di);
 		restrictEventsPolicy.policy.registerPolicy();
 		revassetIsSet = enableAssetPatching;
@@ -515,20 +554,20 @@ PluginConfiguration ADDPR(config) {
 		if ((lilu.getRunMode() & LiluAPI::RunningNormal) != 0 || (lilu.getRunMode() & LiluAPI::AllowInstallerRecovery) != 0) {
 			if (enableMemoryUiPatching | enablePciUiPatching) {
 				// Rename existing values to invalid ones to avoid matching.
-				if (strcmp(di.modelIdentifier, "MacPro7,1") == 0) {
+				if (strcmp(hostModel, "MacPro7,1") == 0) {
 					// on 13.0 MacPro7,1 string literal is inlined, but "MacPro7," will do the matching.
 					modelFindPatch = "MacPro7,";
 					modelReplPatch = "HacPro7,";
 					// partial matching, thus exclude '\0'.
 					modelFindSize  = sizeof("MacPro7,") - 1;
 					DBGLOG("rev", "detected MP71");
-				} else if (strncmp(di.modelIdentifier, "MacBookAir", strlen("MacBookAir")) == 0) {
+				} else if (strncmp(hostModel, "MacBookAir", strlen("MacBookAir")) == 0) {
 					needsMemPatch = true;
 					modelFindPatch = "MacBookAir";
 					modelReplPatch = "HacBookAir";
 					modelFindSize  = sizeof("MacBookAir");
 					DBGLOG("rev", "detected MBA");
-				} else if (strncmp(di.modelIdentifier, "MacBookPro10", strlen("MacBookPro10")) == 0) {
+				} else if (strncmp(hostModel, "MacBookPro10", strlen("MacBookPro10")) == 0) {
 					needsMemPatch = true;
 					modelFindPatch = "MacBookPro10";
 					modelReplPatch = "HacBookPro10";
