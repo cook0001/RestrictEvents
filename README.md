@@ -1,9 +1,22 @@
+> [!IMPORTANT]
+> **Independent Fork Disclaimer:** This repository (`cook0001/RestrictEvents`) is an **independent, unofficial fork** of upstream [acidanthera/RestrictEvents](https://github.com/acidanthera/RestrictEvents).
+> This fork and its maintainer (Daniel Cook / `@cook0001`, PatchCraft) are independent and **not affiliated with, endorsed by, sponsored by, or supported by Acidanthera, vit9696, or Apple Inc.**
+>
+> - Official upstream repository: [acidanthera/RestrictEvents](https://github.com/acidanthera/RestrictEvents)
+> - Issues and support for builds from this fork must be filed on [cook0001/RestrictEvents Issues](https://github.com/cook0001/RestrictEvents/issues). Do not ask Acidanthera or upstream channels for support with this fork.
+> - Fork releases: [cook0001/RestrictEvents Releases](https://github.com/cook0001/RestrictEvents/releases)
+
 RestrictEvents
 ==============
 
-[![Build Status](https://github.com/acidanthera/RestrictEvents/actions/workflows/main.yml/badge.svg?branch=master)](https://github.com/acidanthera/RestrictEvents/actions) [![Scan Status](https://scan.coverity.com/projects/22252/badge.svg?flat=1)](https://scan.coverity.com/projects/22252)
+[![Build Status](https://github.com/cook0001/RestrictEvents/actions/workflows/main.yml/badge.svg?branch=master)](https://github.com/cook0001/RestrictEvents/actions)
 
-[Lilu](https://github.com/acidanthera/Lilu) Kernel extension for blocking unwanted processes causing compatibility issues on different hardware and unlocking the support for certain features restricted to other hardware. The list of blocks currently includes:
+[Lilu](https://github.com/acidanthera/Lilu) Kernel extension for blocking unwanted processes causing compatibility issues on different hardware and unlocking the support for certain features restricted to other hardware.
+
+#### Fork Differences
+- `8c0b234`: Read the `IODeviceTree` hardware model directly with `BaseDeviceInfo` fallback so non-ASCII/UTF-16LE `/efi/platform` `Model` padding does not corrupt model detection.
+
+The list of blocks currently includes:
 
 - `/System/Library/CoreServices/ExpansionSlotNotification`
 - `/System/Library/CoreServices/MemorySlotNotification`
